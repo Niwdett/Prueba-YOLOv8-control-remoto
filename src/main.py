@@ -1,52 +1,72 @@
 import cv2
+import sys
+import os
+
+# Rutas
+sys.path.insert(0, os.path.dirname(__file__))
+
 from detector import Detector
 from logger import Logger
 from interface import Interface
 
-# Configuración
-MODEL_PATH = "models/yolov8n.pt"  # Cambia a tu modelo entrenado cuando esté listo
-CONFIANZA = 0.5
-CAMARA = 0  # 0 = webcam principal
+# ── Configuración ──────────────────────────────────────────
+MODEL_PATH      = os.path.join(os.path.dirname(__file__), '..', 'models', 'best.onnx')
+DB_PATH         = os.path.join(os.path.dirname(__file__), '..', 'data', 'eventos.db')
+CAPTURAS_PATH   = os.path.join(os.path.dirname(__file__), '..', 'data', 'capturas')
+CONFIANZA_MIN   = 0.6   # detecta solo si supera este umbral
+SOLO_LOG_ERRORES = True  # True = guarda en DB solo "incorrecto"
+# ───────────────────────────────────────────────────────────
 
 def main():
-    print("Iniciando Proyecto Kaizen...")
+    print("Iniciando sistema Proyecto Kaizen...")
 
-    detector = Detector(model_path=MODEL_PATH, confidence=CONFIANZA)
-    logger = Logger()
-    interface = Interface()
+    detector  = Detector(model_path=MODEL_PATH, confidence=CONFIANZA_MIN)
+    logger    = Logger(db_path=DB_PATH, capturas_path=CAPTURAS_PATH)
+    interface = Interface(ancho=640, alto=480)
 
-    cap = cv2.VideoCapture(CAMARA)
+    cap = cv2.VideoCapture(0)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
-    print("Sistema corriendo — presiona Q para salir")
+    if not cap.isOpened():
+        print("❌ No se pudo abrir la cámara")
+        return
+
+    print("✅ Sistema activo — presiona Q para salir")
 
     while True:
         ret, frame = cap.read()
         if not ret:
-            print("Error: no se pudo leer la cámara")
+            print("❌ Error leyendo frame")
             break
 
-        frame_anotado, detecciones = detector.detectar(frame)
-        frame_final = interface.dibujar(frame_anotado, detecciones)
-        interface.mostrar(frame_final)
+        # 1. Detectar
+        _, detecciones = detector.detectar(frame)
 
-        # Registrar solo detecciones con confianza alta
+        # 2. Dibujar interfaz sobre frame crudo
+        frame_display = interface.dibujar(frame, detecciones)
+
+        # 3. Registrar en base de datos
         for det in detecciones:
-            if det["confianza"] >= 0.7:
-                logger.registrar(
-                    clase=det["clase"],
-                    confianza=det["confianza"],
-                    frame=frame
-                )
+            if SOLO_LOG_ERRORES and not det["es_error"]:
+                continue
+            logger.registrar(
+                clase     = det["clase"],
+                confianza = det["confianza"],
+                frame     = frame   # guarda captura solo si hay detección
+            )
 
-        if cv2.waitKey(1) == ord('q'):
+        # 4. Mostrar
+        interface.mostrar(frame_display, "Proyecto Kaizen — Prueba")
+
+        # 5. Salir con Q
+        if cv2.waitKey(1) & 0xFF == ord('q'):
             break
 
     cap.release()
     interface.cerrar()
     logger.cerrar()
-    print("Sistema cerrado correctamente")
+    print("Sistema detenido.")
 
 if __name__ == "__main__":
     main()
